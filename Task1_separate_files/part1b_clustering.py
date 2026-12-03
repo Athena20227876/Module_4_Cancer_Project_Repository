@@ -69,24 +69,13 @@ print(f"\n{THRESHOLD_YEARS}-year OS outcome counts:\n" + metadata["OS_3yr"].valu
 
 OS_palette = {"Died <=3 yr": "red", "Alive at 3 yr": "green", "Excluded": "gray"}
 
-
-#%% 4. Plot the top 10 most highly expressed genes across samples
-top10 = X.mean().nlargest(10).index 
-sns.boxplot(data=X[top10], fliersize=0.5)
-plt.xlabel("Gene")
-plt.ylabel("Expression (log2(TPM))")
-plt.xticks(rotation=45)
-plt.title("Top 10 most highly expressed genes\n(" + HALLMARK + ")")
-plt.tight_layout()
-plt.show()
-
-#%% 5. Perform PCA (genes are z-scored first)
+#%% 4. Perform PCA (genes are z-scored first)
 Z = StandardScaler().fit_transform(X) # z-score each gene before PCA
 pca = PCA(n_components=10) # create PCA model based on selected number of principal components 
 PCs = pd.DataFrame(pca.fit_transform(Z), index=X.index, columns=[f"PC{i+1}" for i in range(10)]) # get the PCA scores for each sample and store in a DataFrame
 variance_explained = pca.explained_variance_ratio_ * 100   # % variance explained by each PCA
 
-#%% 6. K-means: elbow and silhouette plots to choose K
+#%% 5. K-means: elbow and silhouette plots to choose K
 ks = range(2, 11)
 inertia, sil = [], []
 for k in ks:
@@ -115,7 +104,7 @@ print("Silhouette score by k:", dict(zip(ks, np.round(sil, 3))))
 K = 4
 
 
-#%% 7. Hierarchical clustering (euclidean distance, ward linkage)
+#%% 6. Hierarchical clustering (euclidean distance, ward linkage)
 tree = linkage(PCs, method="ward", metric="euclidean")
 hier_labels = fcluster(tree, t=K, criterion="maxclust")
 
@@ -142,7 +131,7 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 8. Final k-means model
+#%% 7. Final k-means model
 # During fitting, the centroids are updated repeatedly: samples are assigned to the nearest centroid,
 # each centroid moves to the mean of its samples, and this repeats until assignments stop changing.
 # After fitting, the centroids are fixed (one row per cluster, one column per PC).
@@ -163,7 +152,7 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 9. Do the clusters line up with cancer type?
+#%% 8. Do the clusters line up with cancer type?
 ct = pd.crosstab(km_labels, metadata["cancer_type"], normalize="index")   # each row sums to 1
 plt.figure(figsize=(10, 3.5))
 sns.heatmap(ct, vmin=0, vmax=1, cmap="viridis", cbar_kws={"label": "Fraction of cluster"})
@@ -174,7 +163,7 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 10. Do the clusters line up with 3-year survival?
+#%% 9. Do the clusters line up with 3-year survival?
 # Only samples with a known 3-year outcome (died <=3 yr or alive at 3 yr) are used here.
 surv = pd.DataFrame({"cluster": km_labels, "OS_3yr": metadata["OS_3yr"].values}, index=metadata.index)
 surv = surv[labeled.values]          
