@@ -11,7 +11,7 @@ import seaborn as sns
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
 from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_score
+from sklearn.metrics import silhouette_score, adjusted_rand_score
 from matplotlib.lines import Line2D
 from scipy.cluster.hierarchy import linkage, fcluster, dendrogram
 
@@ -63,10 +63,12 @@ t = THRESHOLD_YEARS * 365.25
 died = (metadata["OS"] == 1) & (metadata["OS.time"] <= t)
 alive = metadata["OS.time"] > t   # anyone followed past 3 years was alive at 3 years (even if they died later)
 metadata["OS_3yr"] = np.select([died, alive], ["Died <=3 yr", "Alive at 3 yr"], default="Excluded")
+labeled = metadata["OS_3yr"] != "Excluded"
 
 print(f"\n{THRESHOLD_YEARS}-year OS outcome counts:\n" + metadata["OS_3yr"].value_counts().to_string())
 
 OS_palette = {"Died <=3 yr": "red", "Alive at 3 yr": "green", "Excluded": "gray"}
+
 
 #%% 4. Plot the top 10 most highly expressed genes across samples
 top10 = X.mean().nlargest(10).index 
@@ -84,7 +86,7 @@ pca = PCA(n_components=10) # create PCA model based on selected number of princi
 PCs = pd.DataFrame(pca.fit_transform(Z), index=X.index, columns=[f"PC{i+1}" for i in range(10)]) # get the PCA scores for each sample and store in a DataFrame
 variance_explained = pca.explained_variance_ratio_ * 100   # % variance explained by each PCA
 
-#%% 5. K-means: elbow and silhouette plots to choose K
+#%% 6. K-means: elbow and silhouette plots to choose K
 ks = range(2, 11)
 inertia, sil = [], []
 for k in ks:
@@ -113,7 +115,7 @@ print("Silhouette score by k:", dict(zip(ks, np.round(sil, 3))))
 K = 4
 
 
-#%% 6. Hierarchical clustering (euclidean distance, ward linkage)
+#%% 7. Hierarchical clustering (euclidean distance, ward linkage)
 tree = linkage(PCs, method="ward", metric="euclidean")
 hier_labels = fcluster(tree, t=K, criterion="maxclust")
 
@@ -140,7 +142,7 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 7. Final k-means model
+#%% 8. Final k-means model
 # During fitting, the centroids are updated repeatedly: samples are assigned to the nearest centroid,
 # each centroid moves to the mean of its samples, and this repeats until assignments stop changing.
 # After fitting, the centroids are fixed (one row per cluster, one column per PC).
@@ -161,7 +163,7 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 8. Do the clusters line up with cancer type?
+#%% 9. Do the clusters line up with cancer type?
 ct = pd.crosstab(km_labels, metadata["cancer_type"], normalize="index")   # each row sums to 1
 plt.figure(figsize=(10, 3.5))
 sns.heatmap(ct, vmin=0, vmax=1, cmap="viridis", cbar_kws={"label": "Fraction of cluster"})
@@ -172,11 +174,12 @@ plt.tight_layout()
 plt.show()
 
 
-#%% 9. Do the clusters line up with 3-year survival?
+#%% 10. Do the clusters line up with 3-year survival?
 # Only samples with a known 3-year outcome (died <=3 yr or alive at 3 yr) are used here.
-surv = pd.DataFrame({"cluster": km_labels, "os_3yr": metadata["os_3yr"].values}, index=metadata.index)
-surv = surv[labeled.values]
-surv["died"] = (surv["os_3yr"] == "Died <=3 yr").astype(int)
+surv = pd.DataFrame({"cluster": km_labels, "OS_3yr": metadata["OS_3yr"].values}, index=metadata.index)
+surv = surv[labeled.values]          
+surv["died"] = (surv["OS_3yr"] == "Died <=3 yr").astype(int)
+
 
 summary = surv.groupby("cluster").agg(n_labeled=("died", "size"), death_rate_3yr=("died", "mean")).round(2)
 print("\n3-year death rate by k-means cluster:")
@@ -199,6 +202,6 @@ plt.show()
 
 # How strongly do the clusters track cancer type vs. survival? (adjusted Rand index: 0 = random, 1 = identical)
 ari_cancer = adjusted_rand_score(metadata["cancer_type"], km_labels)
-ari_os = adjusted_rand_score(surv["os_3yr"], surv["cluster"])
+ari_os = adjusted_rand_score(surv["OS_3yr"], surv["cluster"])
 print(f"\nAdjusted Rand index, clusters vs. cancer type: {ari_cancer:.3f}")
 print(f"Adjusted Rand index, clusters vs. 3-year OS (labeled only): {ari_os:.3f}")
