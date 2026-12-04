@@ -15,6 +15,7 @@ from sklearn.metrics import silhouette_score, adjusted_rand_score
 from matplotlib.lines import Line2D
 from scipy.cluster.hierarchy import linkage, fcluster, dendrogram
 
+OMP_NUM_THREADS=13
 
 #%% 1. Load data
 expression = pd.read_csv('train_expression_log2TPM.csv', index_col=0)  # training TCGA expression data
