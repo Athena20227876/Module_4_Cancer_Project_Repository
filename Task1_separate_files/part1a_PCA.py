@@ -35,19 +35,17 @@ print("Hallmarks availible:", list(hallmarks.columns))
 print(f"Expression matrix: {expression.shape[0]} samples x {expression.shape[1]} genes")
 
 #%%  2. Filter genes based on hallmark and samples based on metadata
-HALLMARK = "Tissue Invasion and Metastasis"           # only focuses on Tissue and Invasion column in hallmark_genes_core.csv
-CANCER_TYPES = None   # None = keep all cancer types, or a list like ["HNSC", "LUSC"]
+HALLMARK = "Tissue Invasion and Metastasis"           # only focuses on Tissue and Invasion column in hallmark genes
+CANCER_TYPES = None   
 genes = hallmarks[HALLMARK].dropna()        # drop the NA values in hallmark column
 genes = genes[genes.isin(expression.columns)] # keep only genes in expression data
 X = expression[genes]                       # expression data for selected hallmark
-metadata = metadata.loc[X.index]               # match metadata rows to expression rows using the sample ID
-
-print(f"{X.shape[1]} genes, {X.shape[0]} samples") # print the number of genes and samples
-
+metadata = metadata.loc[X.index].copy()        # match metadata rows to expression rows using the sample ID
+ 
 if CANCER_TYPES is not None:
     keep = metadata["cancer_type"].isin(CANCER_TYPES)
-    X, metadata = X[keep], metadata[keep]
-
+    X, metadata = X[keep], metadata[keep].copy()
+ 
 print(f"\nHallmarks used: 1 ({HALLMARK})")
 print(f"{X.shape[1]} genes, {X.shape[0]} samples")
 print(f"{metadata['cancer_type'].nunique()} cancer types. Patients per cancer type:\n" + metadata["cancer_type"].value_counts().to_string())
@@ -60,14 +58,22 @@ print(f"{metadata['cancer_type'].nunique()} cancer types. Patients per cancer ty
 
 THRESHOLD_YEARS = 3
 t = THRESHOLD_YEARS * 365.25
-
+ 
 died = (metadata["OS"] == 1) & (metadata["OS.time"] <= t)
 alive = metadata["OS.time"] > t   # anyone followed past 3 years was alive at 3 years (even if they died later)
 metadata["OS_3yr"] = np.select([died, alive], ["Died <=3 yr", "Alive at 3 yr"], default="Excluded")
-
+labeled = metadata["OS_3yr"] != "Excluded"   # samples with a known 3-year outcome (used in 6c and 8)
+ 
 print(f"\n{THRESHOLD_YEARS}-year OS outcome counts:\n" + metadata["OS_3yr"].value_counts().to_string())
-
-OS_palette = {"Died <=3 yr": "red", "Alive at 3 yr": "green", "Excluded": "gray"}
+ 
+OS_palette = {"Died <=3 yr": "orange", "Alive at 3 yr": "olive", "Excluded": "gray"}
+ 
+stage_map = {"Stage I": "Stage I/II", "Stage II": "Stage I/II", "Stage III": "Stage III/IV", "Stage IV": "Stage III/IV"}
+metadata["stage_group"] = metadata["ajcc_pathologic_tumor_stage"].map(stage_map) # Distant metastasis at diagnosis (AJCC M category): M0 = none, M1 = present; MX/missing become NaN
+metadata["metastasis"] = metadata["ajcc_metastasis_pathologic_pm"].map({"M0": "M0", "M1": "M1"})
+ 
+print("\nTumor stage groups:\n" + metadata["stage_group"].value_counts(dropna=False).to_string())
+print("\nMetastasis (M category):\n" + metadata["metastasis"].value_counts(dropna=False).to_string())
 
 #%% 4. Plot the top 10 most highly expressed genes across samples
 top10 = X.mean().nlargest(10).index 
@@ -96,23 +102,25 @@ plt.title("Variance explained by each PC")
 plt.tight_layout()
 plt.show()
 
-#%% 6a. Make scatterplot of PCA results, colored by metadata category
-metadata_label = "cancer_type" # label by cancer_type
+#%% 6a. Make scatterplot of PCA results, colored by the stage of the patients cancer
+stage_palette = {"Stage I/II": "tab:cyan", "Stage III/IV": "tab:purple"}
 plt.figure(figsize=(8, 6))
-sns.scatterplot(x=PCs["PC1"], y=PCs["PC2"], hue=metadata["cancer_type"], s=12, palette="husl") # plotting PC1 vs. PC2
+sns.scatterplot(x=PCs["PC1"], y=PCs["PC2"], hue=metadata["stage_group"],
+                hue_order=list(stage_palette),
+                palette=stage_palette, s=22, alpha=0.8)
 plt.xlabel(f"PC1 ({variance_explained[0]:.1f}%)")
 plt.ylabel(f"PC2 ({variance_explained[1]:.1f}%)")
-plt.legend(bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=7, title=metadata_label)
-plt.title("PCA colored by " + metadata_label)
+plt.legend(title="Cancer Stage")
+plt.title("PCA Colored by Cancer Stage")
 plt.tight_layout()
 plt.show()
 
 #%% 6b. PCA scatterplot colored by 3-year OS outcome
 plt.figure(figsize=(8, 6))
 order = ["Excluded", "Alive at 3 yr", "Died <=3 yr"]  # draw gray first, outcome colors on top
-for label in order:
+for label in order:   # FIX: use the `order` list defined above instead of repeating it
     sub = PCs[metadata["OS_3yr"] == label]
-    plt.scatter(sub["PC1"], sub["PC2"], s=12, alpha=0.5 if label == "Excluded" else 0.7,
+    plt.scatter(sub["PC1"], sub["PC2"], s=22, alpha=0.5 if label == "Excluded" else 0.8,
                 color=OS_palette[label], label=f"{label} (n={len(sub)})")
 plt.xlabel(f"PC1 ({variance_explained[0]:.1f}%)")
 plt.ylabel(f"PC2 ({variance_explained[1]:.1f}%)")
@@ -122,14 +130,26 @@ plt.tight_layout()
 plt.show()
 
 #%% 6c. Same PCA, only samples with a known 3-year outcome
-labeled = metadata["OS_3yr"] != "Excluded"
 plt.figure(figsize=(8, 6))
 sns.scatterplot(x=PCs.loc[labeled, "PC1"], y=PCs.loc[labeled, "PC2"], hue=metadata.loc[labeled, "OS_3yr"],
-                palette=OS_palette, hue_order=["Alive at 3 yr", "Died <=3 yr"], s=14, alpha=0.7)
+                palette=OS_palette, hue_order=["Alive at 3 yr", "Died <=3 yr"], s=26, alpha=0.8)
 plt.xlabel(f"PC1 ({variance_explained[0]:.1f}%)")
 plt.ylabel(f"PC2 ({variance_explained[1]:.1f}%)")
 plt.legend(title=f"{THRESHOLD_YEARS}-year OS")
 plt.title(f"PCA of labeled samples only (n={labeled.sum()})")
+plt.tight_layout()
+plt.show()
+
+#%% 6d. PCA colored by metastasis at diagnosis (M0 vs. M1)
+meta_palette = {'M0': "tab:green", 'M1': "tab:red"} # color no metastasis (M0) green, and metastasis (M1) red
+has_m = metadata["metastasis"].notna()  # only keep samples with known metastasis status
+plt.figure(figsize=(8, 6))
+sns.scatterplot(x=PCs.loc[has_m, "PC1"], y=PCs.loc[has_m, "PC2"], hue=metadata.loc[has_m, "metastasis"],
+                hue_order=list(meta_palette.keys()), palette=meta_palette, s=26, alpha=.8)
+plt.xlabel(f"PC1 ({variance_explained[0]:.1f}%)")
+plt.ylabel(f"PC2 ({variance_explained[1]:.1f}%)")
+plt.legend(title="Metastasis at Diagnosis (M)")
+plt.title(f"PCA Colored by Metastasis at Diagnosis (n={has_m.sum()})")
 plt.tight_layout()
 plt.show()
 
@@ -150,11 +170,16 @@ def eta_squared(values, groups):
     ss_between = sum(len(v) * (v.mean() - grand) ** 2 for _, v in values.groupby(groups))
     return ss_between / ((values - grand) ** 2).sum()
 
+has_stage = metadata["stage_group"].notna()
 rows = []
 for pc in ["PC1", "PC2", "PC3", "PC4"]:
-    rows.append({"PC": pc, "cancer_type": eta_squared(PCs[pc], metadata["cancer_type"]), 
-                 "3-yr OS (labeled only)": eta_squared(PCs.loc[labeled, pc],
-                 metadata.loc[labeled, "OS_3yr"]),})
-
+    row = {"PC": pc}
+    if metadata["cancer_type"].nunique() > 1:
+        row["cancer_type"] = eta_squared(PCs[pc], metadata["cancer_type"])
+    row["tumor stage (I/II vs III/IV)"] = eta_squared(PCs.loc[has_stage, pc], metadata.loc[has_stage, "stage_group"])
+    row["metastasis (M0 vs M1)"] = eta_squared(PCs.loc[has_m, pc], metadata.loc[has_m, "metastasis"])
+    row["3-yr OS (labeled only)"] = eta_squared(PCs.loc[labeled, pc], metadata.loc[labeled, "OS_3yr"])
+    rows.append(row)
+ 
 print("\nFraction of each PC's variance explained by group:")
 print(pd.DataFrame(rows).set_index("PC").round(3).to_string())
