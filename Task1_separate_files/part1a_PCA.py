@@ -4,6 +4,9 @@
 # Modify this script based on your own project question (cancer type(s) and cancer hallmark of interest)
 
 #%% Import required packages. 'pip install scikit-learn' if you don't have it yet.
+import os
+os.environ["OMP_NUM_THREADS"] = "1"
+
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -15,40 +18,40 @@ from sklearn.metrics import silhouette_score
 from matplotlib.lines import Line2D
 from scipy.cluster.hierarchy import linkage, fcluster, dendrogram
 
-OMP_NUM_THREADS=13
 
 #%% 1. Load data
+
 expression = pd.read_csv('train_expression_log2TPM.csv', index_col=0)  # training TCGA expression data
 metadata = pd.read_csv("train_metadata.csv", index_col=0)  # training metadata
 hallmarks = pd.read_csv("hallmark_genes_core.csv") # one column per hallmark
 
-for header in expression.columns:
-    print(header)
-
-for header in metadata.columns:
-    print(header)
-
-for header in hallmarks.columns:
-    print(header)
+print("Expression columns:", len(expression.columns))
+print("Metadata columns:", list(metadata.columns))
+print("Available hallmarks:", list(hallmarks.columns))
 
 print("Hallmarks availible:", list(hallmarks.columns))
 print(f"Expression matrix: {expression.shape[0]} samples x {expression.shape[1]} genes")
 
 #%%  2. Filter genes based on hallmark and samples based on metadata
-HALLMARK = "Tissue Invasion and Metastasis"           # only focuses on Tissue and Invasion column in hallmark genes
-CANCER_TYPES = None   
+ 
+
+HALLMARK = "Tissue Invasion and Metastasis"           # only focuses on Tissue and Invasion column in hallmark_genes_core.csv
+CANCER_TYPES = ["KIRC"]   # None = keep all cancer types, or a list like ["HNSC", "LUSC"]
 genes = hallmarks[HALLMARK].dropna()        # drop the NA values in hallmark column
 genes = genes[genes.isin(expression.columns)] # keep only genes in expression data
 X = expression[genes]                       # expression data for selected hallmark
-metadata = metadata.loc[X.index].copy()        # match metadata rows to expression rows using the sample ID
- 
+metadata = metadata.loc[X.index]     
+
 if CANCER_TYPES is not None:
     keep = metadata["cancer_type"].isin(CANCER_TYPES)
     X, metadata = X[keep], metadata[keep].copy()
- 
+else:
+    metadata = metadata.copy()          # match metadata rows to expression rows using the sample ID
+
 print(f"\nHallmarks used: 1 ({HALLMARK})")
-print(f"{X.shape[1]} genes, {X.shape[0]} samples")
+print(f"{X.shape[1]} genes, {X.shape[0]} samples")   # print the number of genes and samples
 print(f"{metadata['cancer_type'].nunique()} cancer types. Patients per cancer type:\n" + metadata["cancer_type"].value_counts().to_string())
+metadata["cancer_type"].value_counts().to_string()
 
 #%% 3. Build 3-year overall survival outcome from OS and OS.time
 # OS = 1 if patient died, 0 if alive/censored at last follow-up. OS,time is in days.
@@ -56,22 +59,37 @@ print(f"{metadata['cancer_type'].nunique()} cancer types. Patients per cancer ty
 # Alive at 3 years -> "Alive >3 yr"
 # Censored before 3 years or missing OS data -> unknown 3-year status, "excluded"
 
+ 
+
 THRESHOLD_YEARS = 3
 t = THRESHOLD_YEARS * 365.25
- 
+
 died = (metadata["OS"] == 1) & (metadata["OS.time"] <= t)
 alive = metadata["OS.time"] > t   # anyone followed past 3 years was alive at 3 years (even if they died later)
 metadata["OS_3yr"] = np.select([died, alive], ["Died <=3 yr", "Alive at 3 yr"], default="Excluded")
-labeled = metadata["OS_3yr"] != "Excluded"   # samples with a known 3-year outcome (used in 6c and 8)
- 
+labeled = metadata["OS_3yr"] != "Excluded"
+
 print(f"\n{THRESHOLD_YEARS}-year OS outcome counts:\n" + metadata["OS_3yr"].value_counts().to_string())
- 
-OS_palette = {"Died <=3 yr": "orange", "Alive at 3 yr": "olive", "Excluded": "gray"}
- 
-stage_map = {"Stage I": "Stage I/II", "Stage II": "Stage I/II", "Stage III": "Stage III/IV", "Stage IV": "Stage III/IV"}
-metadata["stage_group"] = metadata["ajcc_pathologic_tumor_stage"].map(stage_map) # Distant metastasis at diagnosis (AJCC M category): M0 = none, M1 = present; MX/missing become NaN
-metadata["metastasis"] = metadata["ajcc_metastasis_pathologic_pm"].map({"M0": "M0", "M1": "M1"})
- 
+
+OS_palette = {"Died <=3 yr": "red", "Alive at 3 yr": "green", "Excluded": "gray"}
+
+stage = metadata["ajcc_pathologic_tumor_stage"].astype("string")
+
+stage_group = stage.str.extract(
+    r"^(Stage (?:IV|III|II|I))",
+    expand=False
+)
+
+stage_map = {
+    "Stage I": "Stage I/II",
+    "Stage II": "Stage I/II",
+    "Stage III": "Stage III/IV",
+    "Stage IV": "Stage III/IV"
+}
+
+metadata["stage_group"] = stage_group.map(stage_map) # Metastasis at diagnosis: MO = none, M1 = present, MX/missing = NaN
+metadata["metastasis"] = metadata["ajcc_metastasis_pathologic_pm"].map({"M0": "M0", "M1": "M1", "MX": "MX"})
+
 print("\nTumor stage groups:\n" + metadata["stage_group"].value_counts(dropna=False).to_string())
 print("\nMetastasis (M category):\n" + metadata["metastasis"].value_counts(dropna=False).to_string())
 
@@ -85,10 +103,12 @@ plt.title("Top 10 most highly expressed genes\n(" + HALLMARK + ")")
 plt.tight_layout()
 plt.show()
 
-#%% 5. Perform PCA (genes are z-scoerd first)
+#%% 5. Perform PCA (genes are z-scored first)
+
 Z = StandardScaler().fit_transform(X) # z-score each gene before PCA
-pca = PCA(n_components=10) # create PCA model based on selected number of principal components 
-PCs = pd.DataFrame(pca.fit_transform(Z), index=X.index, columns=[f"PC{i+1}" for i in range(10)]) # get the PCA scores for each sample and store in a DataFrame
+n_pcs = min(10, X.shape[0], X.shape[1]) # number of principal components to keep
+pca = PCA(n_components=n_pcs) # create PCA model based on selected number of principal components 
+PCs = pd.DataFrame(pca.fit_transform(Z), index=X.index, columns=[f"PC{i+1}" for i in range(n_pcs)]) # get the PCA scores for each sample and store in a DataFrame
 variance_explained = pca.explained_variance_ratio_ * 100   # % variance explained by each PCA
 
 print("\n% variance explained by each PC:\n", variance_explained.round(2))
