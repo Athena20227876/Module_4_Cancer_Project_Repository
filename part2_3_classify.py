@@ -398,18 +398,3 @@ plt.ylabel("Gene")
 plt.title("Random forest: top 10 most important genes")
 plt.tight_layout()
 plt.show()
-
-#%% Future work idea: uneven classes (balanced accuracy and class weights)
-# Our two classes (LUAD and LUSC) are about the same size, so accuracy is a fair summary.
-# If you compare classes of very different sizes, accuracy can look good even when the model ignores the small class
-# (for example, always predicting the big class). Two changes would help:
-#
-# 1) Tell the model to pay more attention to the small class when it trains:
-#    model_lr = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced"))
-#    model_tree = DecisionTreeClassifier(random_state=0, class_weight="balanced")
-#    model_rf = RandomForestClassifier(n_estimators=100, random_state=0, class_weight="balanced")
-#
-# 2) Report balanced accuracy, the average of the recall for each class, instead of (or next to) accuracy:
-#    from sklearn.metrics import balanced_accuracy_score
-#    print(balanced_accuracy_score(y_val, model_lr.predict(X_val)))
-#    cross_val_score(model_lr, X_train, y_train, cv=5, scoring="balanced_accuracy")
